@@ -14,6 +14,9 @@ Example:
         --split test  data_splits_NDIZI-1/final/test.csv  data_splits_NDIZI-1/final/audio_files_SPLITS/test \
         --per-split 600 --out age_voice_check
 
+Or, with the released Hugging Face dataset (no gender/age in it) plus the PRIVATE speaker file:
+    python age_voice_check.py --hf smutuvi/ndizi-1-sw --speakers speaker_attributes_all.csv --per-split 0
+
 Prints aggregates only (no farmer IDs); the per-clip file it writes holds farmer IDs and ages, so keep it private.
 """
 from __future__ import annotations
@@ -37,9 +40,14 @@ except ImportError:
     parselmouth = None
 
 
-def load(path):
-    raw = subprocess.run(["ffmpeg", "-v", "quiet", "-i", path, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
-                         capture_output=True).stdout
+def load(src):
+    """src: a file path or the raw bytes of an audio file."""
+    if isinstance(src, (bytes, bytearray)):
+        raw = subprocess.run(["ffmpeg", "-v", "quiet", "-i", "pipe:0", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
+                             input=bytes(src), capture_output=True).stdout
+    else:
+        raw = subprocess.run(["ffmpeg", "-v", "quiet", "-i", src, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
+                             capture_output=True).stdout
     return np.frombuffer(raw, dtype=np.float32)
 
 
@@ -101,7 +109,11 @@ def num(s):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--split", nargs=3, action="append", metavar=("NAME", "CSV", "AUDIO_DIR"), required=True)
+    ap.add_argument("--split", nargs=3, action="append", metavar=("NAME", "CSV", "AUDIO_DIR"),
+                    help="survey split file with Respondent_age/Respondent_gender/farmer_id/audio_ID and its audio folder")
+    ap.add_argument("--hf", help="Hugging Face dataset id (e.g. smutuvi/ndizi-1-sw) or a local save_to_disk folder")
+    ap.add_argument("--hf-splits", nargs="+", default=["train", "test"])
+    ap.add_argument("--speakers", help="PRIVATE speaker_id,gender,age file (needed with --hf)")
     ap.add_argument("--per-split", type=int, default=600, help="clips sampled per split (0 = all)")
     ap.add_argument("--keep-from", type=float, default=0.4, help="analyze audio from this fraction of the clip onward")
     ap.add_argument("--seed", type=int, default=1)
@@ -111,36 +123,73 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     rng = np.random.default_rng(a.seed)
     allrows = []
-    for name, csv_path, audio_dir in a.split:
-        rows = [r for r in csv.DictReader(open(csv_path, encoding="utf-8-sig"))
-                if num(r.get("Respondent_age")) is not None and r.get("Respondent_gender") in ("M", "F")]
-        if a.per_split and len(rows) > a.per_split:
-            rows = [rows[i] for i in rng.choice(len(rows), a.per_split, replace=False)]
+    split_names = []
+
+    def analyze(name, items):
+        """items: list of (farmer, age, female, sentence, duration_or_None, audio_source)."""
+        if a.per_split and len(items) > a.per_split:
+            items = [items[i] for i in rng.choice(len(items), a.per_split, replace=False)]
         done = 0
-        for r in rows:
-            p = os.path.join(audio_dir, os.path.basename(r["audio_ID"]))
-            if not os.path.exists(p):
-                continue
-            x = load(p)
+        for farmer, age, female, sentence, dur, src in items:
+            x = load(src() if callable(src) else src)
             if len(x) < SR:
                 continue
+            full = len(x) / SR
             x = x[int(a.keep_from * len(x)):]
             f = basic(x)
             if not f:
                 continue
-            dur = num(r.get("duration")) or len(x) / SR
-            f["speaking_rate_wps"] = len(r.get("sentence", "").split()) / dur
+            f["speaking_rate_wps"] = len((sentence or "").split()) / (dur or full)
             if parselmouth is not None:
                 try:
-                    f.update(praat(x, r["Respondent_gender"] == "F"))
+                    f.update(praat(x, female == 1.0))
                 except Exception:
                     pass
-            f.update(split=name, farmer=r["farmer_id"], age=num(r["Respondent_age"]),
-                     female=1.0 if r["Respondent_gender"] == "F" else 0.0)
+            f.update(split=name, farmer=farmer, age=age, female=female)
             allrows.append(f)
             done += 1
+        split_names.append(name)
         print(f"{name}: {done} clips analyzed")
 
+    for name, csv_path, audio_dir in (a.split or []):
+        items = []
+        for r in csv.DictReader(open(csv_path, encoding="utf-8-sig")):
+            age = num(r.get("Respondent_age"))
+            if age is None or r.get("Respondent_gender") not in ("M", "F"):
+                continue
+            p = os.path.join(audio_dir, os.path.basename(r["audio_ID"]))
+            if os.path.exists(p):
+                items.append((r["farmer_id"], age, 1.0 if r["Respondent_gender"] == "F" else 0.0,
+                              r.get("sentence", ""), num(r.get("duration")), p))
+        analyze(name, items)
+
+    if a.hf:
+        if not a.speakers:
+            ap.error("--hf needs --speakers (the released data has no gender or age)")
+        from datasets import Audio, load_dataset, load_from_disk
+        spk = {}
+        for r in csv.DictReader(open(a.speakers, encoding="utf-8-sig")):
+            age, g = num(r.get("age")), (r.get("gender") or "").strip().upper()[:1]
+            if age is not None and g in ("M", "F"):
+                spk[r["speaker_id"]] = (age, 1.0 if g == "F" else 0.0)
+        dd = load_from_disk(a.hf) if os.path.isdir(a.hf) else load_dataset(a.hf)
+        for name in a.hf_splits:
+            ds = dd[name].cast_column("audio", Audio(decode=False))
+            items = []
+            for i, (sid, tr, du) in enumerate(zip(ds["speaker_id"], ds["transcript"],
+                                                 ds["duration_sec"] if "duration_sec" in ds.column_names else [None] * len(ds))):
+                if sid in spk:
+                    age, female = spk[sid]
+
+                    def src(i=i, ds=ds):
+                        au = ds[i]["audio"]
+                        return au["bytes"] if au.get("bytes") else au["path"]
+                    items.append((sid, age, female, tr, num(du), src))
+            print(f"{name}: {len(items)} of {len(ds)} clips have a speaker with gender and age")
+            analyze(name, items)
+
+    if not allrows:
+        ap.error("no clips analyzed: give --split ... or --hf ... --speakers ...")
     feats = [k for k in allrows[0] if k not in ("split", "farmer", "age", "female")]
     with open(os.path.join(a.out, "clips_PRIVATE.csv"), "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["split", "farmer", "age", "female"] + feats)
@@ -149,7 +198,7 @@ def main():
 
     band = lambda x: "<40" if x < 40 else "40-49" if x < 50 else "50+"
     summary = []
-    for name in [s[0] for s in a.split]:
+    for name in split_names:
         by = defaultdict(list)
         for r in allrows:
             if r["split"] == name:
