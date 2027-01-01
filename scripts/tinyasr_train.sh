@@ -20,6 +20,11 @@ for name in train dev; do
     --out-cuts "$DATA/$name.cuts.jsonl.gz" --out-mix "$DATA/$name.mix.json"
 done
 
+# The recipe multiplexes the training sources and needs at least two. With only one
+# dataset, list it twice at half weight each.
+cp -f "$DATA/train.cuts.jsonl.gz" "$DATA/train_b.cuts.jsonl.gz"
+printf '{"%s": 0.5, "%s": 0.5}\n' "$DATA/train.cuts.jsonl.gz" "$DATA/train_b.cuts.jsonl.gz" > "$DATA/train.mix.json"
+
 python - "$SW" <<'PY'
 import json, sys
 from pathlib import Path
