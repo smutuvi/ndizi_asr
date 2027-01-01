@@ -7,7 +7,6 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PYTHONNOUSERSITE=1
-T="$ROOT/third_party/tinyasr-train/train"
 SW="$ROOT/third_party/tinyasr-sw"
 [[ "${3:-4}" == 8 ]] && Q=(--int4 0 --int8 1) || Q=(--int4 1 --int8 0)
-python "$T/export_tzf_zapformer.py" "$1" "$SW/tok" "$2" --langs sw "${Q[@]}"
+python "$ROOT/scripts/tinyasr_export.py" "$1" "$SW/tok" "$2" --langs sw "${Q[@]}"
