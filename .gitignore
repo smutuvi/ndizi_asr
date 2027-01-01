@@ -28,6 +28,12 @@ results/**
 !results/.gitkeep
 !results/summaries/
 !results/summaries/**
+# Small audit inputs the rescoring needs on the server (few KB)
+!results/variant_audit/
+!results/variant_audit/fair_train.json
+!results/variant_audit/final/
+!results/variant_audit/final/outliers/
+!results/variant_audit/final/outliers/common.txt
 # Still ignore bulky per-utt dumps if copied under summaries/
 results/summaries/**/predictions.jsonl
 results/summaries/**/predictions.csv
