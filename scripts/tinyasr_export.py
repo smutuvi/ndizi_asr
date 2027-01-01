@@ -24,7 +24,9 @@ def load_model_state(path):
         from safetensors.torch import load_file
 
         return load_file(str(path))
-    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    # icefall checkpoints also store the run settings (paths etc.), which weights_only=True
+    # rejects. Only load checkpoints you trained yourself.
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
     return checkpoint.get("model", checkpoint)
 
 
