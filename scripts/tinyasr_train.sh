@@ -46,6 +46,10 @@ PY
 if [[ "${SMOKE:-0}" == 1 ]]; then STEPS=100; SAVE=100; COOL=50; fi
 echo "steps=$STEPS save_every=$SAVE cooldown=$COOL exp=$EXP"
 
+# Lhotse 2 cannot save the state of a lazy multiplexed sampler, so checkpoints would fail.
+# The recipe never restores it (run.py does not resume), so save checkpoints without it.
+sed -i 's/sampler=train_dl\.sampler,/sampler=None,/' "$T/zapformer_v10/train.py"
+
 EXP_DIR="$EXP" INIT_CKPT="$SW/float32/model.dequantized.safetensors" TOK_DIR="$SW/tok" \
 MIX_JSON="$DATA/train.mix.json" DEV_CUTS="$DATA/dev.cuts.jsonl.gz" MODEL_LANGS=sw \
 ICEFALL_ROOT="$ROOT/third_party/icefall" V9_SPEED="${V9_SPEED:-0.9,1.1:0.5}" \
