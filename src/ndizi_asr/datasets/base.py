@@ -170,6 +170,23 @@ class BaseDatasetLoader:
         raise NotImplementedError
 
 
+def _needs_path_only_audio(ds: Any) -> bool:
+    """True for folder-based streaming datasets when torchcodec cannot be imported.
+
+    datasets >= 4 imports torchcodec to encode each such example, even with
+    ``Audio(decode=False)``. These sources yield a plain path string, so the
+    column can be typed as a string instead. Parquet sources are unaffected.
+    """
+    ex_iterable = getattr(ds, "_ex_iterable", None)
+    if ex_iterable is None or ex_iterable.iter_arrow:
+        return False
+    try:
+        from torchcodec.encoders import AudioEncoder  # noqa: F401
+    except Exception:  # missing or broken install
+        return True
+    return False
+
+
 def _load_hf_split(
     dataset_id: str,
     *,
@@ -185,7 +202,7 @@ def _load_hf_split(
     # Avoid torchcodec (PyTorch AudioDecoder) — known to abort on long Hub MP3 evals.
     os.environ.setdefault("HF_DATASETS_DISABLE_TORCHCODEC", "1")
 
-    from datasets import Audio, load_dataset
+    from datasets import Audio, Value, load_dataset
 
     kwargs: dict[str, Any] = {
         "split": split,
@@ -203,7 +220,9 @@ def _load_hf_split(
 
     cols = list(ds.column_names) if hasattr(ds, "column_names") else []
     # decode=False → path/bytes only; we decode with ffmpeg/soundfile in extract_audio
-    if "audio" in cols:
+    if "audio" in cols and _needs_path_only_audio(ds):
+        ds = ds.cast_column("audio", Value("string"))
+    elif "audio" in cols:
         try:
             ds = ds.cast_column("audio", Audio(sampling_rate=16000, decode=False))
         except Exception:
@@ -278,7 +297,7 @@ class HuggingFaceDatasetLoader(BaseDatasetLoader):
                 continue
 
             audio_val = row[audio_col]
-            if isinstance(audio_val, str):
+            if isinstance(audio_val, str) and not audio_val.startswith("hf://"):
                 from pathlib import Path
 
                 if not Path(audio_val).exists():
