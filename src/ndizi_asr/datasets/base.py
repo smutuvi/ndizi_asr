@@ -170,6 +170,14 @@ class BaseDatasetLoader:
         raise NotImplementedError
 
 
+def _torchcodec_usable() -> bool:
+    try:
+        from torchcodec.encoders import AudioEncoder  # noqa: F401
+    except Exception:  # missing or broken install
+        return False
+    return True
+
+
 def _needs_path_only_audio(ds: Any) -> bool:
     """True for folder-based streaming datasets when torchcodec cannot be imported.
 
@@ -180,11 +188,7 @@ def _needs_path_only_audio(ds: Any) -> bool:
     ex_iterable = getattr(ds, "_ex_iterable", None)
     if ex_iterable is None or ex_iterable.iter_arrow:
         return False
-    try:
-        from torchcodec.encoders import AudioEncoder  # noqa: F401
-    except Exception:  # missing or broken install
-        return True
-    return False
+    return not _torchcodec_usable()
 
 
 def _load_hf_split(
@@ -213,10 +217,20 @@ def _load_hf_split(
     if revision:
         kwargs["revision"] = revision
 
-    if config_name:
-        ds = load_dataset(dataset_id, config_name, **kwargs)
+    def load(**extra: Any):
+        if config_name:
+            return load_dataset(dataset_id, config_name, **kwargs, **extra)
+        return load_dataset(dataset_id, **kwargs, **extra)
+
+    if streaming and not _torchcodec_usable():
+        # datasets >= 5 adds a threaded decode step for Hub media folders, which
+        # encodes Audio before any cast_column below can take effect.
+        try:
+            ds = load(decode_num_threads=0)
+        except (TypeError, ValueError):  # builder has no such option
+            ds = load()
     else:
-        ds = load_dataset(dataset_id, **kwargs)
+        ds = load()
 
     cols = list(ds.column_names) if hasattr(ds, "column_names") else []
     # decode=False → path/bytes only; we decode with ffmpeg/soundfile in extract_audio
