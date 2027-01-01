@@ -6,6 +6,7 @@ from .resolve import (
     list_known_models,
     needs_hf_auth,
     needs_omnilingual,
+    needs_tinyasr,
     needs_openrouter,
     parse_model_spec,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "list_known_models",
     "needs_hf_auth",
     "needs_omnilingual",
+    "needs_tinyasr",
     "needs_openrouter",
     "parse_model_spec",
     "resolve_sunbird_language_code",

@@ -16,6 +16,7 @@ from .backends.ctc_hf import HuggingFaceCTCClient
 from .backends.gemma_hf import HuggingFaceGemmaASRClient
 from .backends.omnilingual import OmnilingualASRClient
 from .backends.resolve import expand_model_groups, parse_model_spec
+from .backends.tinyasr import TinyASRClient
 from .backends.types import TranscriptionResult
 from .backends.whisper_hf import HuggingFaceWhisperClient
 from .client import OpenRouterASRClient, audio_array_to_wav_base64
@@ -26,7 +27,9 @@ from .metrics import normalize_text, summarize_predictions
 
 logger = logging.getLogger(__name__)
 
-_LOCAL_BACKENDS = frozenset({"hf_whisper", "hf_gemma", "hf_ctc", "omnilingual", "our_transcript"})
+_LOCAL_BACKENDS = frozenset(
+    {"hf_whisper", "hf_gemma", "hf_ctc", "omnilingual", "tinyasr", "our_transcript"}
+)
 
 STRATA_DEFINITIONS: tuple[tuple[str, str], ...] = (
     ("strict_verbatim", "Strict Verbatim (ratio >= 0.85)"),
@@ -90,6 +93,7 @@ class BenchmarkRunner:
         self._gemma_clients: dict[str, HuggingFaceGemmaASRClient] = {}
         self._ctc_clients: dict[str, HuggingFaceCTCClient] = {}
         self._omni_clients: dict[str, OmnilingualASRClient] = {}
+        self._tinyasr_clients: dict[str, TinyASRClient] = {}
         self.output_root = Path(config.output_dir) / config.experiment_name
         self.output_root.mkdir(parents=True, exist_ok=True)
 
@@ -145,6 +149,11 @@ class BenchmarkRunner:
                 omnilingual_root=lw.omnilingual_root,
             )
         return self._omni_clients[card]
+
+    def _get_tinyasr(self, model_id: str) -> TinyASRClient:
+        if model_id not in self._tinyasr_clients:
+            self._tinyasr_clients[model_id] = TinyASRClient(model_id)
+        return self._tinyasr_clients[model_id]
 
     def _transcribe_openrouter_chunked(
         self,
@@ -273,6 +282,8 @@ class BenchmarkRunner:
             self._get_ctc(spec.model_id)
         elif spec.backend == "omnilingual":
             self._get_omnilingual(spec.model_id)
+        elif spec.backend == "tinyasr":
+            self._get_tinyasr(spec.model_id)
 
         buffer: list[dict[str, Any]] = []
 
@@ -310,6 +321,13 @@ class BenchmarkRunner:
                 )
             elif spec.backend == "omnilingual":
                 result = self._get_omnilingual(spec.model_id).transcribe_array(
+                    sample.audio_array,
+                    sample.sampling_rate,
+                    language=sample.language,
+                    language_config=sample.language_config,
+                )
+            elif spec.backend == "tinyasr":
+                result = self._get_tinyasr(spec.model_id).transcribe_array(
                     sample.audio_array,
                     sample.sampling_rate,
                     language=sample.language,

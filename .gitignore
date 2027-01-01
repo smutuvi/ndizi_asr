@@ -42,3 +42,7 @@ artifacts/
 
 # Jupyter
 .ipynb_checkpoints/
+
+# TinyASR weights and Rust build artifacts
+third_party/tinyasr-sw/
+tools/tinyasr_bridge/target/

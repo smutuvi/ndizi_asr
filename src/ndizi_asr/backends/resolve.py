@@ -142,6 +142,10 @@ MODEL_ALIASES: dict[str, str] = {
     "ndizi-sunflower-deploy": "smutuvi/sunflower51-ndizi1sw-lora-qc-v2",
     "w2v-bert-swahili": "badrex/w2v-bert-2.0-swahili-asr",
     "swahili-asr": "badrex/w2v-bert-2.0-swahili-asr",
+    # TinyASR: 4-bit streaming Swahili / Kenyan code-switch, Rust runtime
+    "tinyasr-sw": "lapkeilabs/tinyasr-sw",
+    "tinyasr": "lapkeilabs/tinyasr-sw",
+    "lapkei-tinyasr-sw": "lapkeilabs/tinyasr-sw",
     "omnilingualasr": "omniASR_LLM_7B",
     "omnilingualasr-ctc": "omniASR_CTC_1B",
 }
@@ -154,6 +158,8 @@ LANGUAGE_FILTERS: dict[str, str] = {
     "ethio-asr-oromo": "om",
     "badrex/w2v-bert-2.0-swahili-asr": "sw",
     "w2v-bert-swahili": "sw",
+    "lapkeilabs/tinyasr-sw": "sw",
+    "tinyasr-sw": "sw",
 }
 
 MODEL_GROUPS: dict[str, list[str]] = {
@@ -176,6 +182,7 @@ MODEL_GROUPS: dict[str, list[str]] = {
     ],
     "swahili": [
         "ndizi-whisper-turbo",
+        "tinyasr-sw",
         "w2v-bert-swahili",
         "sunbird-whisper-51",
         "gemini-2.5-flash",
@@ -202,6 +209,7 @@ _BACKEND_PREFIXES = (
     "hf_ctc:",
     "omnilingual:",
     "omni:",
+    "tinyasr:",
     "gemini:",
 )
 
@@ -209,7 +217,7 @@ _BACKEND_PREFIXES = (
 @dataclass(frozen=True)
 class ModelSpec:
     raw: str
-    backend: str  # openrouter | hf_whisper | hf_gemma | hf_ctc | omnilingual
+    backend: str  # openrouter | hf_whisper | hf_gemma | hf_ctc | omnilingual | tinyasr
     model_id: str
     language_filter: Optional[str] = None
 
@@ -273,6 +281,11 @@ def _is_gemma_model(model_id: str) -> bool:
     return False
 
 
+def _is_tinyasr_model(model_id: str) -> bool:
+    mid = model_id.lower()
+    return "tinyasr" in mid
+
+
 def _is_omnilingual_card(model_id: str) -> bool:
     mid = model_id.lower()
     return mid.startswith("omniasr") or mid.startswith("omnilingual")
@@ -293,6 +306,15 @@ def parse_model_spec(model: str) -> ModelSpec:
         return ModelSpec(
             raw=raw,
             backend="openrouter",
+            model_id=model_id,
+            language_filter=_language_filter_for(raw, model_id),
+        )
+
+    if lower.startswith("tinyasr:"):
+        model_id = canonicalize_model_id(raw)
+        return ModelSpec(
+            raw=raw,
+            backend="tinyasr",
             model_id=model_id,
             language_filter=_language_filter_for(raw, model_id),
         )
@@ -350,6 +372,13 @@ def parse_model_spec(model: str) -> ModelSpec:
             backend="our_transcript",
             model_id="our_transcript",
             language_filter=None,
+        )
+    if _is_tinyasr_model(model_id):
+        return ModelSpec(
+            raw=raw,
+            backend="tinyasr",
+            model_id=model_id,
+            language_filter=_language_filter_for(raw, model_id),
         )
     if _is_omnilingual_card(model_id) or lower in {"omnilingualasr", "omnilingualasr-ctc"}:
         return ModelSpec(
@@ -424,7 +453,7 @@ def list_known_models() -> str:
     lines.append("")
     lines.append(
         "Prefixes: openrouter:/gemini:, hf:/hf_whisper:, hf_gemma:/gemma:, "
-        "ctc:/hf_ctc:, omnilingual:/omni:"
+        "ctc:/hf_ctc:, omnilingual:/omni:, tinyasr:"
     )
     return "\n".join(lines)
 
@@ -442,3 +471,7 @@ def needs_hf_auth(models: list[str]) -> bool:
 
 def needs_omnilingual(models: list[str]) -> bool:
     return any(parse_model_spec(m).backend == "omnilingual" for m in expand_model_groups(models))
+
+
+def needs_tinyasr(models: list[str]) -> bool:
+    return any(parse_model_spec(m).backend == "tinyasr" for m in expand_model_groups(models))

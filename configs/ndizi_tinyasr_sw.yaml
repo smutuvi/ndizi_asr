@@ -1,0 +1,41 @@
+# Evaluate lapkeilabs/tinyasr-sw (4-bit Zapformer v10 + TDT, Rust runtime)
+# on the smutuvi/ndizi-1-sw held-out test split (n=1,036).
+#
+# Prerequisite: scripts/setup_tinyasr.sh (downloads sw.tzf + silero_vad.onnx
+# and builds tools/tinyasr_bridge).
+experiment_name: tinyasr_sw_ndizi1sw_test
+
+models:
+  - tinyasr-sw
+
+dataset:
+  type: huggingface
+  language: swahili
+  split: test
+  audio_column: audio
+  text_column: transcript
+  max_samples: null
+  streaming: true
+  sources:
+    - dataset_id: smutuvi/ndizi-1-sw
+      split: test
+      language: swahili
+      audio_column: audio
+      text_column: transcript
+
+# The bridge is a single resident CPU process; keep concurrency at 1.
+local_whisper:
+  device: null
+  torch_dtype: auto
+  num_beams: 1
+  concurrency: 1
+
+normalization:
+  lowercase: true
+  strip_punctuation: true
+  collapse_whitespace: true
+
+concurrency: 1
+output_dir: results
+resume: true
+save_every: 20
